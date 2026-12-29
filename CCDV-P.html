@@ -171,7 +171,7 @@ figure.ldmermaid .ldfig{min-height:0}
       <option value="all">Mọi trạng thái</option><option value="todo">Chưa làm</option><option value="bad">Làm sai</option><option value="ok">Làm đúng</option><option value="flag">Đã đánh dấu</option>
     </select>
     <input id="fText" placeholder="Tìm chữ trong đề…">
-    <div style="display:flex;gap:6px;margin:4px 0 8px"><button class="ib" id="bShuffle">Trộn</button><button class="ib" id="bReset" title="Xoá kết quả các câu đang lọc">Làm lại</button></div>
+    <div style="display:flex;gap:6px;margin:4px 0 8px"><button class="ib" id="bShuffle" title="Trộn thứ tự câu hỏi">Trộn câu</button><button class="ib" id="bOShuf" title="Đảo thứ tự đáp án A–D">Đảo đáp án</button><button class="ib" id="bReset" title="Xoá kết quả các câu đang lọc">Làm lại</button></div>
     <h4>Câu hỏi <span id="vCount"></span></h4>
     <div class="grid" id="grid"></div>
     <p class="kbd">Phím: A–D / 1–4 chọn · ← → chuyển câu · F đánh dấu · L mở bài học · V bật/tắt tiếng Việt</p>
@@ -265,6 +265,22 @@ function hl(text,phr){ // text already html; highlight phrases (case-insensitive
   return text;
 }
 const fmt=t=>md(t);
+// ---------- option shuffle ----------
+const LET='ABCDEFGH';
+let oShuf=localStorage.getItem(CFG.key+'-oshuf')==='1', perm={};
+function order(q){
+  if(!oShuf) return q.options;
+  let p=perm[q.qid];
+  if(!p){p=q.options.map(o=>o.key);for(let i=p.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[p[i],p[j]]=[p[j],p[i]];}perm[q.qid]=p;}
+  return p.map(k=>q.options.find(o=>o.key===k));
+}
+function remapper(dm){
+  if(!oShuf) return t=>t;
+  const m=x=>dm[x]||x;
+  return t=>t==null?t:String(t)
+    .replace(/((?:[Đđ]áp án|[Pp]hương án|[Ll]ựa chọn|[Oo]ptions?|[Cc]hoices?|[Aa]nswers?)\s+)([A-H])\b((?:\s*(?:,|và|and|hoặc|or)\s*[A-H]\b)*)/g,(s0,p,a,rest)=>p+m(a)+rest.replace(/[A-H]\b/g,m))
+    .replace(/\(([A-H])\)/g,(s0,x)=>'('+m(x)+')');
+}
 function render(){
   stats(); grid();
   const q=view[cur], M=$('qMain');
@@ -274,30 +290,32 @@ function render(){
   const showEn=lang!=='vi', showVi=lang!=='en';
   const two=(en,vi,k)=>(showEn?hl(fmt(en),kw(k)):'')+(showVi&&vi?(showEn?'<div class="vi">'+fmt(vi)+'</div>':fmt(vi)):(!showEn?hl(fmt(en),kw(k)):''));
   const ans=q.answer, multi=ans.length>1;
+  const ord=order(q), dm={}; ord.forEach((o,i)=>dm[o.key]=LET[i]);
+  const RM=remapper(dm), F=t=>fmt(RM(t));
   const E=(lang==='en'&&q.exp_en)?q.exp_en:(q.exp||{});
   let h='<div class="qwrap'+(q.case?'':' nocase')+'">';
   if(q.case) h+=`<div class="card case"><h5>Tình huống</h5>${two(q.case.en,q.case.vi,'case')}</div>`;
   h+=`<div><div class="card"><div class="meta"><span class="tag acc">Câu ${num(q)}</span><span class="tag">${esc(q.domain.name)}</span><span class="tag">${esc(setLab(q))}</span>${multi?'<span class="tag">Chọn '+ans.length+'</span>':''}<button class="star ${store.f[q.qid]?'on':''}" id="bStar">${store.f[q.qid]?'★ Đã đánh dấu':'☆ Đánh dấu'}</button></div>`;
   h+=`<div class="stem">${two(q.stem.en,q.stem.vi,'stem')}</div><div class="opts">`;
   const sel=a?a.sel:(pending[q.qid]||[]);
-  q.options.forEach(o=>{
+  ord.forEach((o,i)=>{
     let cls='';
     if(revealed){ if(ans.includes(o.key)) cls='right'; else if(sel.includes(o.key)) cls='wrong'; }
     else if(sel.includes(o.key)) cls='sel';
-    const why=revealed&&E.whyWrong&&E.whyWrong[o.key]?`<div class="why">${fmt(E.whyWrong[o.key])}</div>`:'';
-    h+=`<button class="opt ${cls}" data-k="${o.key}" ${revealed?'disabled':''}><span class="k">${o.key}</span><span class="t">${two(o.en,o.vi,o.key)}${why}</span></button>`;
+    const wt=!revealed?'':(ans.includes(o.key)?E.whyCorrect:(E.whyWrong&&E.whyWrong[o.key]));
+    const why=wt?`<div class="why">${F(wt)}</div>`:'';
+    h+=`<button class="opt ${cls}" data-k="${o.key}" ${revealed?'disabled':''}><span class="k">${LET[i]}</span><span class="t">${two(o.en,o.vi,o.key)}${why}</span></button>`;
   });
   h+='</div>';
   if(!revealed&&multi) h+=`<div style="margin-top:12px"><button class="ib" id="bCheck">Kiểm tra (${sel.length}/${ans.length})</button></div>`;
   if(revealed){
-    h+=`<div class="res ${a.ok?'ok':'bad'}">${a.ok?'✓ Đúng':'✗ Sai'} · Đáp án: ${ans.join(', ')}</div>`;
+    h+=`<div class="res ${a.ok?'ok':'bad'}">${a.ok?'✓ Đúng':'✗ Sai'} · Đáp án: ${ans.map(k=>dm[k]||k).sort().join(', ')}</div>`;
     const e=E, ql=(q.exp&&q.exp.lesson)||{};
     h+='<div class="exp">';
-    if(e.topic) h+=`<div class="box topic"><div class="lbl">Chủ đề</div>${fmt(e.topic)}</div>`;
-    if(e.scenario) h+=`<div class="box"><div class="lbl">Đọc tình huống</div>${fmt(e.scenario)}</div>`;
-    if(e.whyCorrect) h+=`<div class="box"><div class="lbl">Vì sao ${ans.join(', ')} đúng</div>${fmt(e.whyCorrect)}</div>`;
-    if(e.knowledge) h+=`<div class="box"><div class="lbl">Kiến thức</div>${fmt(e.knowledge)}</div>`;
-    if(e.mnemonic) h+=`<div class="box mn"><div class="lbl">Mẹo nhớ</div>${fmt(e.mnemonic)}</div>`;
+    if(e.topic) h+=`<div class="box topic"><div class="lbl">Chủ đề</div>${F(e.topic)}</div>`;
+    if(e.scenario) h+=`<div class="box"><div class="lbl">Đọc tình huống</div>${F(e.scenario)}</div>`;
+    if(e.knowledge) h+=`<div class="box"><div class="lbl">Kiến thức</div>${F(e.knowledge)}</div>`;
+    if(e.mnemonic) h+=`<div class="box mn"><div class="lbl">Mẹo nhớ</div>${F(e.mnemonic)}</div>`;
     if(ql.slug&&LD.lessons[ql.slug]){
       const L=LD.lessons[ql.slug], lq=(e.lesson&&e.lesson.quote)||(lang==='en'?'':ql.quote);
       h+=`<div class="box"><div class="lbl">Trích bài học</div>${lq?'<p class="quote">“'+fmt(lq).replace(/^<p>|<\/p>$/g,'')+'”</p>':''}<div class="lessonlink"><button class="ib on" id="bLesson">📖 Mở bài: ${esc(L.task?L.task+' · ':'')}${esc(lt(L))}</button></div></div>`;
@@ -333,6 +351,8 @@ $('bNext').onclick=()=>{if(cur<view.length-1){cur++;render();}};
 $('bRetry').onclick=()=>{const q=view[cur];if(q){delete store.a[q.qid];delete pending[q.qid];save();render();}};
 ['fBank','fDomain','fSet','fLesson','fCase','fStatus'].forEach(id=>$(id).addEventListener('change',()=>applyFilters(false)));
 let tT;$('fText').addEventListener('input',()=>{clearTimeout(tT);tT=setTimeout(()=>applyFilters(false),200);});
+$('bOShuf').onclick=()=>{oShuf=!oShuf;perm={};localStorage.setItem(CFG.key+'-oshuf',oShuf?'1':'0');$('bOShuf').classList.toggle('on',oShuf);keepScroll=true;render();};
+$('bOShuf').classList.toggle('on',oShuf);
 $('bShuffle').onclick=()=>{shuffled=!shuffled;$('bShuffle').classList.toggle('on',shuffled);applyFilters(false);};
 let rArm=0;$('bReset').onclick=()=>{if(!rArm){rArm=1;$('bReset').textContent='Bấm lần nữa để xoá '+view.filter(q=>store.a[q.qid]).length+' câu';setTimeout(()=>{rArm=0;$('bReset').textContent='Làm lại';},3500);return;}
   view.forEach(q=>delete store.a[q.qid]);save();rArm=0;$('bReset').textContent='Làm lại';applyFilters(false);};
@@ -346,8 +366,8 @@ document.addEventListener('keydown',e=>{
   if(e.target.matches('input,select,textarea')||e.metaKey||e.ctrlKey||e.altKey) return;
   if(curView!=='quiz') { if(e.key==='Escape'&&backTo) backToQuiz(); else if(e.key.toUpperCase()==='V') setLang(lang==='en'?'vi':'en'); return; }
   const k=e.key.toUpperCase();
-  if('ABCDEF'.includes(k)&&k.length===1){const q=view[cur];if(q&&q.options.some(o=>o.key===k)){choose(k);e.preventDefault();}return;}
-  if('123456'.includes(k)&&k.length===1){const q=view[cur];const o=q&&q.options[+k-1];if(o){choose(o.key);e.preventDefault();}return;}
+  if('ABCDEF'.includes(k)&&k.length===1){const q=view[cur];const o=q&&order(q)[LET.indexOf(k)];if(o){choose(o.key);e.preventDefault();}return;}
+  if('123456'.includes(k)&&k.length===1){const q=view[cur];const o=q&&order(q)[+k-1];if(o){choose(o.key);e.preventDefault();}return;}
   if(e.key==='ArrowRight'){$('bNext').click();e.preventDefault();}
   else if(e.key==='ArrowLeft'){$('bPrev').click();e.preventDefault();}
   else if(k==='F'){const b=$('bStar');if(b)b.click();}
